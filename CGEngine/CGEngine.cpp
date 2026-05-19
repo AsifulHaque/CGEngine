@@ -13,24 +13,66 @@ struct Vector2D {
 // Helper function to get screen console buffer position from World Position
 int worldToScreen(Vector2D worldPos) {
     // Boundary check (prevent buffer overflow)
-    if (worldPos.x < 0 || worldPos.x > nScreenWidth || worldPos.y < 0 || worldPos.y > nScreenHeight) return 0;
+    if (worldPos.x < 0 || worldPos.x >= nScreenWidth || worldPos.y < 0 || worldPos.y >= nScreenHeight) return -1;
     return worldPos.y * nScreenWidth + worldPos.x;
 }
 
 int main()
 {
-    // Screen Buffer
-    wchar_t* screen = new wchar_t[nScreenWidth * nScreenHeight];
     HANDLE hConsole = CreateConsoleScreenBuffer(GENERIC_READ | GENERIC_WRITE, 0, NULL, CONSOLE_TEXTMODE_BUFFER, NULL);
-    // Fixed window size
-    COORD bufferSize = { (short)nScreenWidth, (short)nScreenHeight };
-    SetConsoleScreenBufferSize(hConsole, bufferSize);
-    SMALL_RECT windowSize = { 0, 0, (short)(nScreenWidth - 1), (short)nScreenHeight - 1 };
-    SetConsoleWindowInfo(hConsole, TRUE, &windowSize);
-    
-    SetConsoleActiveScreenBuffer(hConsole);
+    if (hConsole == INVALID_HANDLE_VALUE) {
+        std::cerr << "Failed to create screen buffer!\n";
+        return 1;
+    }
     DWORD dwBytesWritten = 0;
 
+    // Set font
+    CONSOLE_FONT_INFOEX cfi;
+    cfi.cbSize = sizeof(cfi);
+    cfi.nFont = 0;
+    cfi.dwFontSize.X = 8; // Font width
+    cfi.dwFontSize.Y = 16; // Font height
+    cfi.FontFamily = FF_DONTCARE;
+    cfi.FontWeight = FW_NORMAL;
+    wcscpy_s(cfi.FaceName, L"Consolas"); // Standard console font
+    SetCurrentConsoleFontEx(hConsole, FALSE, &cfi);
+    
+    // Clamp dimensions
+    COORD maxWindow = GetLargestConsoleWindowSize(hConsole);
+    if (nScreenWidth > maxWindow.X) nScreenWidth = maxWindow.X;
+    if (nScreenHeight > maxWindow.Y) nScreenHeight = maxWindow.Y;
+
+    // Dynamically allocate Screen Buffer based on clamped dimensions
+    wchar_t* screen = new wchar_t[nScreenWidth * nScreenHeight];
+
+    // Fixed window size
+    // First set a minimum physical size so ScreenBuffer can shrink
+    SMALL_RECT windowSize = { 0, 0, 1, 1 };
+    SetConsoleWindowInfo(hConsole, TRUE, &windowSize);
+    // Set the screen buffer size
+    COORD bufferSize = { (short)nScreenWidth, (short)nScreenHeight };
+    SetConsoleScreenBufferSize(hConsole, bufferSize);
+    // Set the physical window size
+    windowSize = { 0, 0, (short)(nScreenWidth - 1), (short)(nScreenHeight - 1) };
+    if (!SetConsoleWindowInfo(hConsole, TRUE, &windowSize)) {
+        // If it still fails, print the Windows error code instead of vanishing silently
+        std::cerr << "SetConsoleWindowInfo failed with Win32 Error: " << GetLastError() << "\n";
+        std::cerr << "Attempted size: " << nScreenWidth << "x" << nScreenHeight << "\n";
+        delete[] screen;
+        system("pause");
+        return 1;
+    }
+
+    // Disable resizing and maximizing
+    HWND consoleWindow = GetConsoleWindow();
+    LONG style = GetWindowLong(consoleWindow, GWL_STYLE);
+    style &= ~WS_MAXIMIZEBOX;
+    style &= ~WS_THICKFRAME;
+    SetWindowLong(consoleWindow, GWL_STYLE, style);
+
+    SetWindowPos(consoleWindow, NULL, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_FRAMECHANGED);
+    // Assign the screen buffer to the console
+    SetConsoleActiveScreenBuffer(hConsole);
     // Init Objects
     Vector2D playerPos = { 10, 10};
 
@@ -56,12 +98,14 @@ int main()
             screen[i] = L'=';
             screen[(nScreenHeight - 1) * nScreenWidth + i] = L'=';
         }
-        screen[worldToScreen(playerPos)] = L'@';
+        int playerScreenPos = worldToScreen(playerPos);
+        if (playerScreenPos != -1) screen[playerScreenPos] = L'@';
 
         WriteConsoleOutputCharacter(hConsole, screen, nScreenWidth * nScreenHeight, { 0,0 }, &dwBytesWritten);
 
         // Frame limit
         Sleep(50);
     }
+    delete[] screen;
     return 0;
 }
